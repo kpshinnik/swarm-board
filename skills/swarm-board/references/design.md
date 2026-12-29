@@ -10,7 +10,8 @@ change the rules. Each choice below answers a failure that others have described
   wrong messages, at broken promises and at wrong beliefs about the partner's plans. [1]
 - **Errors spread.** A study of 260 configurations measured how much an error in one agent's trace grows: 17.2 times
   for independent agents, 7.8 for decentralized ones that talk to each other, 4.4 with a central coordinator, against
-  1.0 for a single agent. [2]
+  1.0 for a single agent. The authors add that this alone does not explain who succeeds: once the cost of coordination is
+  counted, that cost explains more. Hence short news and few messages. [2]
 - **Equal agents and one shared file did not work at Cursor.** They let agents coordinate through a file with locks.
   Locks were held too long or never released, twenty agents slowed down to the speed of two or three, and some agents
   changed the file without a lock. Without anyone in charge, agents chose small safe changes and nobody owned the hard

@@ -16,7 +16,8 @@ formats, because neither can see what the other is doing. This skill gives them 
   advice on what to do instead.
 - **A task queue.** `next` gives an agent a task that can start now and reserves its files in the same step.
 - **Decisions and questions.** "Dates are ISO-8601" is written once, and everyone who joins later sees it too.
-- **No server.** One Python file and one SQLite file inside the project. Nothing to install, nothing leaves your machine.
+- **No server.** One Python file and one SQLite file inside the project. No packages, no account, no network requests of its
+  own.
 
 What an agent sees when it tries to edit a file that is taken:
 
