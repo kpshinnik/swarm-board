@@ -17,8 +17,8 @@ change the rules. Each choice below answers a failure that others have described
   changed the file without a lock. Without anyone in charge, agents chose small safe changes and nobody owned the hard
   ones. [3]
 - **Failures are mostly about organization, not intelligence.** The MAST study sorted more than 1,600 traces of seven
-  frameworks into 14 kinds of failure: unclear specification, agents out of step with each other, missing verification.
-  [4]
+  frameworks into 14 kinds of failure in three groups: the design of the system, agents out of step with each other, and
+  the verification of results. [4]
 
 ## What the board does about it
 
