@@ -142,8 +142,9 @@ session; the others add `--as NAME`.
         BOARD.md, board.html      printouts for reading
 ```
 
-- Before an edit the hook reserves the file for the agent, or refuses if someone else has it. Reservations are leases:
-  they renew while the agent works and expire when it goes silent, so a crashed agent blocks nobody.
+- Before an edit the hook reserves the file for the agent, or refuses if someone else has it. A file taken this way is
+  free again when the agent stops, or 10 minutes after its last edit. A claim, made by hand or together with a task,
+  renews with everything the agent does and expires after 20 minutes of silence, so a crashed agent blocks nobody.
 - After a tool call the hook adds unread news to the result: questions and decisions in full, the rest in a line,
   about 1,500 characters at most.
 - A git command that reaches everyone's files (`git add -A`, `git stash`, `git reset --hard`) is stopped while another

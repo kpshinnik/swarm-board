@@ -4,7 +4,7 @@ description: Deploy a shared bulletin board so several AI agents can work in one
 license: MIT
 compatibility: Python 3.8+ and a shell. Hooks run on macOS and Linux (Windows through WSL). No packages, no server, no network.
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   author: kpshinnik
 ---
 

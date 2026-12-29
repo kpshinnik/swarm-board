@@ -184,6 +184,27 @@ class Claims(Case):
         self.ok("claim", "web", me=b)
         self.assertIn("your claim on web expired", self.ok("check", me=a))
 
+    def test_a_claim_lives_as_long_as_its_owner_works(self):
+        """Every tool call is a sign of life, whichever file it is about. The hook sees it, not the agent."""
+        self.config(lease=1, auto_lease=1)
+        self.hook("claude", "SessionStart")
+        self.ok("claim", "src", env={"CLAUDE_CODE_SESSION_ID": "s1"})
+        self.edit("web/page.js")
+        until = lambda b, auto: b.q1("SELECT until FROM claims WHERE auto=?", auto)["until"] - time.time()
+        db = board.Board(self.root)
+        with db:
+            db.db.execute("UPDATE claims SET until=until-50")
+            db.db.execute("UPDATE agents SET seen=seen-50")
+        self.hook("claude", "PostToolUse", tool_name="Read", tool_input={"file_path": self.path("README.md")})
+        self.assertGreater(until(db, 0), 55)
+        self.assertLess(until(db, 1), 15, "a file that was only edited is not held for hours")
+        with db:                                          # a subagent works for its parent
+            db.db.execute("UPDATE claims SET until=until-50")
+            db.db.execute("UPDATE agents SET seen=seen-50")
+        self.hook("claude", "PostToolUse", agent_id="x1", agent_type="Explore", tool_name="Read",
+                  tool_input={"file_path": self.path("README.md")})
+        self.assertGreater(until(db, 0), 55)
+
     def test_leaving_releases_everything(self):
         a, b = self.join("ann"), self.join("bob")
         self.ok("add", "One", "--paths", "web", "--mine", me=a)
@@ -275,6 +296,19 @@ class Talk(Case):
         self.ok("post", "the build is red", me=a)
         self.assertIn("the build is red", self.ok("check", me=b))
         self.assertIn("Nothing new", self.ok("check", me=b))
+
+    def test_what_was_not_read_survives_a_new_start_of_the_session(self):
+        self.hook("claude", "SessionStart")
+        bob = self.join("bob")
+        for n, start in enumerate(("compact", "resume", "clear")):
+            self.ok("post", "I am migrating the schema, part %d" % n, "--to", "claude-1", "--kind", "blocker", me=bob)
+            said = context(self.hook("claude", "SessionStart", source=start))
+            self.assertIn("Several agents work in this project", said)
+            self.assertIn("part %d" % n, said)
+            self.assertIsNone(self.hook("claude", "UserPromptSubmit"), "told once")
+        self.ok("post", "Please look at the header", "--to", "claude-1", me=bob)
+        self.assertIn("look at the header", self.ok("join", "--harness", "claude", env={"CLAUDE_CODE_SESSION_ID": "s1"}))
+        self.assertNotIn("Not read yet", context(self.hook("claude", "SessionStart", "s2")))
 
     def test_news_stays_short(self):
         a, b = self.join("ann"), self.join("bob")
@@ -542,6 +576,15 @@ class GitGuard(Case):
         for c in ("cat web/page.js", "grep -r x web 2>/dev/null", "echo 'x > web/page.js'", "cp web/page.js /tmp/x"):
             self.assertIsNone(self.bash(c), c)
 
+    def test_comments_and_heredocs_hide_nothing(self):
+        self.ok("claim", "web", me=self.join("ann"))
+        for c in ("ls  # let's look\necho x > web/page.js  # that's it", "cat <<'E'OF\nE\nEOF\nrm web/page.js",
+                  "cat <<EOF\nit's\nEOF\nrm web/page.js", "echo a#b > web/page.js"):
+            self.assertIn("reserved by ann", reason(self.bash(c)), c)
+        for c in ("ls  # rm web/page.js", "# don't: rm web/page.js", "cat <<'EOF'\nrm web/page.js\nEOF",
+                  "echo 'a # b' && ls"):
+            self.assertIsNone(self.bash(c), c)
+
     def test_guard_can_be_switched_off(self):
         self.config(git_guard=False)
         self.assertIsNone(self.bash("git add -A"))
@@ -681,6 +724,74 @@ class Setup(Case):
         self.write(".gemini/settings.json", text)
         self.assertIn("not plain JSON", self.no("install", "gemini"))
         self.assertEqual(self.read(".gemini/settings.json"), text)
+
+    def fresh(self, name, files, *args):
+        """Another project with these files (as bytes), and what `init` said there."""
+        root = os.path.join(self.tmp, name)
+        for f, raw in files.items():
+            os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
+            with open(os.path.join(root, f), "wb") as out:
+                out.write(raw)
+        return root, self.b("init", "--here", *args, cwd=root)
+
+    def raw(self, root, name):
+        with open(os.path.join(root, name), "rb") as f:
+            return f.read()
+
+    def test_files_in_another_encoding_stay(self):
+        latin, wide = "# R\u00e8gles\n- r\u00e9pondre\n".encode("latin-1"), '{"model": "opus"}'.encode("utf-16")
+        for i, (name, raw) in enumerate((("AGENTS.md", latin), ("GEMINI.md", latin), (".claude/settings.json", wide),
+                                         (".codex/hooks.json", wide), (".gemini/settings.json", wide))):
+            root, (code, out) = self.fresh("enc%d" % i, {name: raw}, "--for", "claude,codex,gemini")
+            self.assertEqual(code, 1, out)
+            self.assertIn("is not UTF-8 text, so it was left alone", out)
+            self.assertEqual(self.raw(root, name), raw)
+            self.assertFalse(os.path.exists(os.path.join(root, ".swarm")), "nothing may be written before the refusal")
+
+    def test_uninstall_leaves_the_files_as_they_were(self):
+        agents = (b"# Mine\n", b"# Mine", b"# Mine\r\n\r\nRules\r\n", b"", b"\n\n# Mine\n\n\n", b"\xef\xbb\xbf# Mine\n")
+        config = (b'{\n    "model": "opus",\n    "permissions": {"allow": ["Bash(ls:*)", "Read"]}\n}', b"{}",
+                  b'{"model":"opus"}\n', b'{\r\n\t"env": {"A": "1"}\r\n}\r\n', b"{}\n", b'{"a": [1,\n 2]}')
+        for i, (a, b) in enumerate(zip(agents, config)):
+            files = {"AGENTS.md": a, "GEMINI.md": a, ".claude/settings.json": b, ".codex/hooks.json": b, ".gemini/settings.json": b}
+            root, (code, out) = self.fresh("same%d" % i, files, "--for", "claude,codex,gemini", *(["--allow-cli"] if i % 2 else []))
+            self.assertEqual(code, 0, out)
+            self.assertIn(b"swarm-board:start", self.raw(root, "AGENTS.md"))
+            self.assertIn("SessionStart", json.loads(self.raw(root, ".claude/settings.json").decode())["hooks"])
+            here = {f: self.raw(root, f) for f in files}
+            self.ok("install", "claude", "codex", "gemini", cwd=root)
+            self.assertEqual({f: self.raw(root, f) for f in files}, here, "a second install changes nothing")
+            self.ok("uninstall", "--all", cwd=root)
+            for name, raw in files.items():
+                self.assertEqual(self.raw(root, name), raw, (i, name))
+
+    def test_uninstall_goes_on_after_a_file_it_cannot_change(self):
+        self.ok("install", "claude", "codex", "opencode")
+        with open(self.path(".claude/settings.json"), "a") as f:
+            f.write("// broken")
+        code, out = self.b("uninstall", "--all")
+        self.assertEqual(code, 1)
+        self.assertIn("Left: .claude/settings.json is not plain JSON", out)
+        for f in (".codex", ".opencode", "AGENTS.md"):
+            self.assertFalse(os.path.exists(self.path(f)), f)
+
+    def test_a_hook_next_to_ours_stays(self):
+        self.ok("install", "claude")
+        d = json.loads(self.read(".claude/settings.json"))
+        mine = {"type": "command", "command": "my-check"}
+        d["hooks"]["PostToolUse"][0]["hooks"].append(mine)
+        self.write(".claude/settings.json", json.dumps(d))
+        self.ok("install", "claude")
+        self.assertIn(mine, [h for g in json.loads(self.read(".claude/settings.json"))["hooks"]["PostToolUse"] for h in g["hooks"]])
+        self.ok("uninstall", "claude")
+        self.assertEqual(json.loads(self.read(".claude/settings.json"))["hooks"], {"PostToolUse": [
+            {"matcher": "*", "hooks": [mine]}]})
+
+    def test_a_config_with_a_mistake_is_not_replaced(self):
+        text = '{"lease": 45,}'
+        self.write(".swarm/config.json", text)
+        self.assertIn(".swarm/config.json is not valid JSON", self.no("init"))
+        self.assertEqual(self.read(".swarm/config.json"), text)
 
     def test_hook_runs_only_the_version_it_was_installed_with(self):
         self.ok("install", "claude")

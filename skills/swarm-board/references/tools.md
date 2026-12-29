@@ -59,8 +59,8 @@ question, a decision or a blocker is waiting. The same call goes through when it
 
 | Moment | What happens |
 |---|---|
-| Session or subagent starts | The agent gets a name and a short briefing: goal, who is here, decisions, the main rules |
-| Before an edit | The file is reserved for this agent for 10 minutes; if someone else holds it, the edit is refused with the name of the holder and what to do instead |
+| Session or subagent starts, is resumed or compacted | The agent gets a name and a short briefing: goal, who is here, decisions, the main rules, messages it has not read |
+| Before an edit | The file is reserved for this agent until it stops, at most until 10 minutes after its last edit; if someone else holds it, the edit is refused with the name of the holder and what to do instead |
 | Before an edit, a commit or a push | If an unread question, decision or blocker is waiting, the call pauses once and shows it |
 | Before a shell command | Refused if it plainly writes to a reserved file, or if it is a git command that reaches everyone's uncommitted work (`git add -A`, `git stash`, `git reset --hard`, switching branches) while such work exists |
 | After any tool call | New messages and changes are added to the result, about 1,500 characters at most |
@@ -77,7 +77,7 @@ anything goes wrong inside a hook, it stays silent and the tool goes on.
 | Key | Default | Meaning |
 |---|---|---|
 | `lease` | 20 | minutes a claim lives without a sign of life from its owner |
-| `auto_lease` | 10 | the same for a file reserved by editing it |
+| `auto_lease` | 10 | minutes a file reserved by editing it stays reserved after the last edit |
 | `stale` | 45 | minutes of silence before an agent counts as gone |
 | `enforce` | `block` | `warn` lets the edit through and tells both sides, `off` does nothing |
 | `git_guard` | `true` | the check of shell commands and tree-wide git commands |

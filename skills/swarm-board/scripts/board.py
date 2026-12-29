@@ -20,7 +20,7 @@ import sqlite3
 import sys
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 SCHEMA = 1
 DIR = ".swarm"
 MARK = "swarm-board"
@@ -175,7 +175,7 @@ def write_file(path, text, mode=None):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     path = os.path.realpath(path)          # keep a symlinked CLAUDE.md a symlink
     tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     if mode is None and os.path.exists(path):
         mode = os.stat(path).st_mode & 0o777
@@ -190,12 +190,27 @@ def pin_of(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def read_file(path, default=None):
+def read_file(path, default=None, exact=False):
+    """The text of a file, or `default` if there is none. A file that is there and cannot be read is an error:
+    whoever takes it for a missing one writes over it. `exact` keeps line ends as they are."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", newline="" if exact else None) as f:
             return f.read()
-    except (OSError, UnicodeDecodeError):
+    except (FileNotFoundError, NotADirectoryError):
         return default
+    except UnicodeDecodeError:
+        raise Refused("%s is not UTF-8 text, so it was left alone. Save it as UTF-8 and try again." % path)
+    except OSError as e:
+        raise Refused("Cannot read %s: %s" % (path, e.strerror or e))
+
+
+def glance(path):
+    """The text of a file, "" for whatever cannot be read. Only for looking, never before writing."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 # ------------------------------------------------------------------- the board
@@ -340,11 +355,10 @@ class Board:
         with self:
             r = self.q1("SELECT * FROM agents WHERE key=?", key) if key else None
             if r:
-                self.db.execute("UPDATE agents SET status='active', seen=?, role=CASE WHEN ?='' THEN "
-                                "role ELSE ? END, checkout=CASE WHEN ?='' THEN checkout ELSE ? END "
-                                "WHERE name=?", (now(), role, role, checkout, checkout, r["name"]))
-                if r["status"] == "gone":
-                    self.dirty = True
+                self.db.execute("UPDATE agents SET role=CASE WHEN ?='' THEN role ELSE ? END, "
+                                "checkout=CASE WHEN ?='' THEN checkout ELSE ? END WHERE name=?",
+                                (role, role, checkout, checkout, r["name"]))
+                self.touch(r["name"])            # `seen` moves only together with the leases
                 return self.agent(r["name"])
             if name:
                 if self.agent(name):
@@ -366,7 +380,8 @@ class Board:
             return self.agent(name)
 
     def touch(self, name):
-        """Sign of life: renews leases, for the agent and for the parents waiting on it."""
+        """Sign of life: renews claims, for the agent and for the parents waiting on it.
+        A file reserved by editing it is not a claim: that one ends `auto_lease` after the last edit."""
         t = now()
         for who in self.family(name):
             r = self.agent(who)
@@ -376,8 +391,8 @@ class Board:
                         self.dirty = True
                     self.db.execute("UPDATE agents SET seen=?, status='active' WHERE name=?", (t, who))
                     # A lapsed claim still in the table was taken by nobody: claiming sweeps first.
-                    self.db.execute("UPDATE claims SET until=MAX(until, ?+CASE auto WHEN 1 THEN ? ELSE ? "
-                                    "END) WHERE agent=?", (t, self.auto_lease, self.lease, who))
+                    self.db.execute("UPDATE claims SET until=MAX(until,?) WHERE agent=? AND auto=0",
+                                    (t + self.lease, who))
 
     def leave(self, name, why="", silent=False):
         with self:
@@ -943,7 +958,8 @@ def segments(command):
     whatever is computed at run time stays invisible.
     """
     import shlex
-    body = re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2\s*$", r"\3", command, flags=re.S | re.M)
+    body = re.sub(r"<<-?[ \t]*(['\"]?)(\w+)\1(?=[\s;|&<>)])([^\n]*)\n.*?^[ \t]*\2[ \t]*$", r"\3", command + "\n",
+                  flags=re.S | re.M)
     parts, cur, q, i = [], "", "", 0
     while i < len(body):
         ch, nxt = body[i], body[i + 1:i + 2]
@@ -957,6 +973,9 @@ def segments(command):
         elif ch == "\\" and nxt:
             cur += " " if nxt == "\n" else ch + nxt
             i += 1
+        elif ch == "#" and (not cur or cur[-1] in " \t"):
+            while i + 1 < len(body) and body[i + 1] != "\n":     # a comment, with whatever quotes are in it
+                i += 1
         elif ch in "'\"":
             q = ch
             cur += ch
@@ -971,7 +990,7 @@ def segments(command):
     for part in parts + [cur]:
         lex = shlex.shlex(part, posix=True, punctuation_chars="<>&|")
         lex.whitespace_split = True
-        lex.commenters = "#"
+        lex.commenters = ""                       # comments are gone already, and `a#b` is a word
         try:
             tokens = list(lex)
         except ValueError:
@@ -1212,13 +1231,15 @@ def on_hook(board, hk):
 
 
 def arrive(board, a, cwd, signed, hooked=True):
-    """The briefing. After it, the agent only hears what is new."""
+    """The briefing. A session that is resumed or compacted gets it too, so what it has not read yet comes along."""
     text = brief(board, a, cwd, signed, hooked)
     for t in board.q("SELECT * FROM tasks WHERE owner=? AND status='active'", a["name"]):
         text += "\nYour task: %d \"%s\"" % (t["id"], one(t["title"], 100))
+    unread = board.news(a["name"])
+    if unread:
+        text += "\nNot read yet:\n" + unread
     with board:
-        board.db.execute("UPDATE agents SET briefed=1, cursor=(SELECT COALESCE(MAX(id),0) FROM events) "
-                         "WHERE name=?", (a["name"],))
+        board.db.execute("UPDATE agents SET briefed=1 WHERE name=?", (a["name"],))
     return text
 
 
@@ -1591,7 +1612,7 @@ def render_html(board):
 # ------------------------------------------------- connecting each tool
 
 SHIM = '''#!/usr/bin/env python3
-"""swarm-board hook for {tool}. Runs .swarm/board.py, and only the version it was installed with.
+"""swarm-board hook for {tool}. Runs .swarm/board.py, and only the version it was installed with.{made}
 
 A hook runs outside the agent's sandbox, while .swarm/ is writable for agents. The pinned hash
 keeps an edited board.py from running with the rights of the hook. After an update run:
@@ -1739,6 +1760,7 @@ def hook_layout(tool):
 
 TOOLS = ("claude", "codex", "opencode", "gemini", "goose", "grok", "cursor", "any")
 OURS = "swarm-board.py"
+MADE = "There was no %s before, it was made together with this file."
 OPENCODE = (".opencode", OURS)
 
 
@@ -1776,31 +1798,115 @@ def merge_hooks(data, events, cmd, timeout, add=True):
 
 
 def put_block(path, block):
-    text = read_file(path, "")
-    pat = re.compile(r"<!-- swarm-board:start -->.*?<!-- swarm-board:end -->\n?", re.S)
-    if pat.search(text):
-        new = pat.sub(lambda m: block, text, count=1)
+    """Put our part into AGENTS.md, or take it out again and leave the file as it was. What the end of the file looked
+    like can be read from our part: no line end after it, there was none before; an empty line above, there was a file."""
+    text = read_file(path, exact=True)
+    nl = "\r\n" if "\r\n" in (text or "") else "\n"
+    m = re.search(r"<!-- swarm-board:start -->.*?<!-- swarm-board:end -->", text or "", re.S)
+    if block is None:
+        if not m:
+            return False
+        before, after = text[:m.start()], text[m.end():]
+        if after.startswith(nl):
+            after = after[len(nl):] if before else after.lstrip("\r\n")
+            if before.endswith(nl) and (not after or after.startswith(nl)):
+                before = before[:-len(nl)]
+        elif not after:
+            before = re.sub(r"(?:%s){1,2}$" % nl, "", before)
+        new = before + after or (None if m.start() == 0 else "")
     else:
-        new = (text.rstrip() + "\n\n" if text.strip() else "") + block
-    if new != text:
-        write_file(path, new)
-        return True
-    return False
-
-
-def drop_block(path):
-    text = read_file(path)
-    if text is None or "<!-- swarm-board:start -->" not in text:
+        block = block.strip("\n").replace("\n", nl)
+        if m:
+            new = text[:m.start()] + block + text[m.end():]
+        elif text is None:
+            new = block + nl
+        else:
+            new = text + (nl + block + nl if text.endswith(nl) or not text else nl * 2 + block)
+    if new == text:
         return False
-    new = re.sub(r"\n*<!-- swarm-board:start -->.*?<!-- swarm-board:end -->\n?", "\n", text, flags=re.S).strip("\n")
-    if new.strip():
-        write_file(path, new + "\n")
-    else:
+    if new is None:
         os.remove(path)
+    else:
+        write_file(path, new)
     return True
 
 
+def members(text):
+    """[(name, where it begins, where its value begins, where it ends)] of the object in a JSON text."""
+    gap, out = re.compile(r"[\s,]*"), []
+    i = gap.match(text, text.index("{") + 1).end()
+    while text[i] != "}":
+        name, j = json.decoder.scanstring(text, i + 1)
+        v = re.compile(r"\s*:\s*").match(text, j).end()
+        end = json.JSONDecoder().raw_decode(text, v)[1]
+        out.append((name, i, v, end))
+        i = gap.match(text, end).end()
+    return out
+
+
+def edit_json(text, data):
+    """The JSON text with `data` in it. Members that stay the same keep their form, comma by comma."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    m = re.search(r"\n([ \t]+)\"", text)
+    pad = m.group(1) if m else "  "
+    show = lambda v: json.dumps(v, ensure_ascii=False, indent=pad).replace("\n", nl + pad)
+    line = lambda k: "%s%s%s: %s" % (nl, pad, json.dumps(k, ensure_ascii=False), show(data[k]))
+    new = text
+    for _ in range(len(data) + text.count(":")):
+        have = members(new)
+        k = next((k for k, x in enumerate(have) if x[0] not in data), None)
+        if k is not None:                # gone: with the comma before it, or after it if it was the first
+            a, b = (have[k - 1][3], have[k][3]) if k else (have[0][1], have[1][1]) if len(have) > 1 else \
+                (new.index("{") + 1, new.rindex("}"))
+            new = new[:a] + new[b:]
+            continue
+        x = next((x for x in have if json.loads(new[x[2]:x[3]]) != data[x[0]]), None)
+        if x:
+            new = new[:x[2]] + show(data[x[0]]) + new[x[3]:]
+            continue
+        add = next((k for k in data if k not in [x[0] for x in have]), None)
+        if add is None:
+            break
+        a, b = (have[-1][3], have[-1][3]) if have else (new.index("{") + 1, new.rindex("}"))
+        new = new[:a] + ("," if have else "") + line(add) + ("" if have else nl) + new[b:]
+    if json.loads(new) != data:          # better a new form than a wrong content
+        new = json.dumps(data, ensure_ascii=False, indent=pad).replace("\n", nl) + nl
+    return new
+
+
+def read_json(path, name):
+    raw = read_file(path, exact=True)
+    try:
+        data = json.loads(raw) if raw and raw.strip() else {}
+        if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
+            raise ValueError("not an object")
+        return data
+    except ValueError as e:
+        raise Refused("%s is not plain JSON (%s), so it was left alone. Comments and commas at the end are not allowed "
+                      "there. Correct it and try again." % (name, e))
+
+
+def change_json(path, data, before):
+    """Write `data` if it differs from `before`, and keep the form of everything that stays."""
+    if json.dumps(data, sort_keys=True) == before:
+        return False
+    raw = read_file(path, exact=True)
+    write_file(path, edit_json(raw if raw and raw.strip() else "{}\n", data))
+    return True
+
+
+def look_first(root, tools):
+    """Refuse before anything is written if a file of the user that we add to cannot be read."""
+    for name in ["AGENTS.md"] + ["GEMINI.md"] * ("gemini" in tools):
+        read_file(os.path.join(root, name), exact=True)
+    for t in tools:
+        if t not in ("opencode", "any"):
+            config = hook_layout("claude" if t in ("grok", "cursor") else t)[0]
+            read_json(os.path.join(root, config), config)
+
+
 def install(root, tools, allow_cli=False):
+    look_first(root, tools)
     done, notes = [], []
     pin = pin_of(os.path.join(root, DIR, "board.py"))
     at = lambda *p: os.path.join(root, *p)
@@ -1814,19 +1920,14 @@ def install(root, tools, allow_cli=False):
             notes.append("Grok Build (formerly Cursor) reads the hooks from .claude/settings.json; its terminal version "
                          "asks once: /hooks-trust.")
         if tool == "opencode":
-            write_file(at(*OPENCODE), SHIM.format(tool=tool, pin=pin, up=".."), 0o755)
+            write_file(at(*OPENCODE), SHIM.format(tool=tool, pin=pin, up="..", made=""), 0o755)
             write_file(at(".opencode", "plugins", "swarm-board.js"), PLUGIN_JS)
             done.append(".opencode/plugins/swarm-board.js: plugin, .opencode/swarm-board.py: hook script")
             continue
         config, shim, up, cmd, events, timeout = hook_layout(tool)
-        raw = read_file(at(config))
-        try:
-            data = json.loads(raw) if raw and raw.strip() else {}
-            if not isinstance(data, dict):
-                raise ValueError("not an object")
-        except ValueError as e:
-            raise Refused("%s is not plain JSON (%s), so it was left alone. Remove the comments or fix it, "
-                          "then run install again." % (config, e))
+        made = MADE % config if MADE % config in glance(at(shim)) or not os.path.lexists(at(config)) else ""
+        data = read_json(at(config), config)
+        before = json.dumps(data, sort_keys=True)
         merge_hooks(data, events, cmd, timeout)
         if tool == "claude" and allow_cli:
             allow = data.setdefault("permissions", {}).setdefault("allow", [])
@@ -1834,8 +1935,8 @@ def install(root, tools, allow_cli=False):
             if rule not in allow:
                 allow.append(rule)
                 done.append(config + ": board commands run without asking")
-        write_file(at(shim), SHIM.format(tool=tool, pin=pin, up=up), 0o755)
-        write_file(at(config), json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        write_file(at(shim), SHIM.format(tool=tool, pin=pin, up=up, made="\n\n" + made if made else ""), 0o755)
+        change_json(at(config), data, before)
         done.append("%s: hooks, %s: hook script" % (config, shim))
         if tool == "claude":
             write_file(at(".claude", "rules", "swarm-board.md"), BLOCK)
@@ -1853,7 +1954,8 @@ def install(root, tools, allow_cli=False):
 
 
 def uninstall(root, tools):
-    done = []
+    """Take out what `install` put into the project. One file that cannot be changed does not stop the rest."""
+    done, left = [], []
     at = lambda *p: os.path.join(root, *p)
 
     def rm(*p):
@@ -1872,38 +1974,50 @@ def uninstall(root, tools):
         elif tool in ("claude", "grok", "cursor", "codex", "gemini", "goose"):
             tool = "claude" if tool in ("grok", "cursor") else tool
             config, shim, _, _, _, _ = hook_layout(tool)
-            raw = read_file(at(config))
-            if raw and OURS in raw:
-                data = json.loads(raw)
-                merge_hooks(data, [], "", 0, add=False)
-                rule = "Bash(python3 %s/board.py *)" % DIR
-                allow = data.get("permissions", {}).get("allow", [])
-                if tool == "claude" and rule in allow:
-                    allow.remove(rule)
-                    if not allow:
-                        del data["permissions"]["allow"]
-                    if not data["permissions"]:
-                        del data["permissions"]
-                if data:
-                    write_file(at(config), json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-                    done.append(config + ": hooks removed")
-                else:
-                    rm(*config.split("/"))
+            rule = "Bash(python3 %s/board.py *)" % DIR
+            if OURS in glance(at(config)) or rule in glance(at(config)):
+                try:
+                    data = read_json(at(config), config)
+                    before = json.dumps(data, sort_keys=True)
+                    merge_hooks(data, [], "", 0, add=False)
+                    allow = data.get("permissions", {}).get("allow", []) if isinstance(data.get("permissions", {}), dict) \
+                        else []
+                    if tool == "claude" and rule in allow:
+                        allow.remove(rule)
+                        if not allow:
+                            del data["permissions"]["allow"]
+                        if not data["permissions"]:
+                            del data["permissions"]
+                    if data or MADE % config not in glance(at(shim)):
+                        change_json(at(config), data, before)
+                        done.append(config + ": hooks removed")
+                    else:
+                        rm(*config.split("/"))
+                except Refused as e:
+                    left.append("%s Or take out the entries with `%s` by hand." % (e, OURS))
             rm(*shim.split("/"))
             if tool == "claude":
                 rm(".claude", "rules", "swarm-board.md")
-            if tool == "gemini" and drop_block(at("GEMINI.md")):
-                done.append("GEMINI.md: rules removed")
+            if tool == "gemini":
+                take_block(root, "GEMINI.md", done, left)
             if tool == "goose":
                 rm(".agents", "plugins", "swarm-board", "plugin.json")
-    return done
+    return done, left
+
+
+def take_block(root, name, done, left):
+    try:
+        if put_block(os.path.join(root, name), None):
+            done.append(name + ": rules removed")
+    except Refused as e:
+        left.append("%s Take out the part between the two `swarm-board` markers by hand." % e)
 
 
 def installed(root):
     out = []
     for tool in ("claude", "codex", "gemini", "goose"):
         config, shim = hook_layout(tool)[:2]
-        if OURS in (read_file(os.path.join(root, config)) or "") and os.path.exists(os.path.join(root, shim)):
+        if OURS in glance(os.path.join(root, config)) and os.path.exists(os.path.join(root, shim)):
             out.append(tool)
     if os.path.exists(os.path.join(root, ".opencode", "plugins", "swarm-board.js")):
         out.append("opencode")
@@ -2004,6 +2118,17 @@ def do_init(args, cwd):
                       "there (inside a home folder that is a git repository, add --here).")
     home = os.path.join(root, DIR)
     again = has_board(root)
+    tools = listed(args.tools)
+    for x in tools:
+        if x not in TOOLS:
+            raise Refused("Unknown tool %s. Known: %s." % (x, ", ".join(TOOLS)))
+    tools = list(dict.fromkeys(tools + installed(root)))
+    look_first(root, tools)
+    cfg = dict(DEFAULTS)
+    try:
+        cfg.update(json.loads(read_file(os.path.join(home, "config.json")) or "{}"))
+    except ValueError as e:
+        raise Refused("%s/config.json is not valid JSON (%s). Correct it, or delete it to get the defaults." % (DIR, e))
     os.makedirs(home, exist_ok=True)
     source = read_file(os.path.realpath(__file__))
     target = os.path.join(home, "board.py")
@@ -2016,11 +2141,6 @@ def do_init(args, cwd):
     write_file(os.path.join(home, ".gitignore"),
                "# live state of the swarm, different on every machine\n"
                "board.db*\nBOARD.md\nboard.html\narchive/\n*.tmp\n__pycache__/\n")
-    cfg = dict(DEFAULTS)
-    try:
-        cfg.update(json.loads(read_file(os.path.join(home, "config.json")) or "{}"))
-    except ValueError:
-        pass
     for k, v in (("lease", args.lease), ("enforce", args.enforce), ("lang", args.lang)):
         if v is not None:
             cfg[k] = v
@@ -2037,11 +2157,7 @@ def do_init(args, cwd):
         with board:
             board.set_meta("goal", public(args.goal, 1500))
             board.emit("goal", "board", public(args.goal, 1500))
-    tools = listed(args.tools)
-    for x in tools:
-        if x not in TOOLS:
-            raise Refused("Unknown tool %s. Known: %s." % (x, ", ".join(TOOLS)))
-    done, notes = install(root, list(dict.fromkeys(tools + installed(root))), args.allow_cli)
+    done, notes = install(root, tools, args.allow_cli)
     board.dirty = True
     write_file(os.path.join(home, "board.html"), "")
     board.flush()
@@ -2212,13 +2328,15 @@ def act(board, args, cwd):
         print("\n".join(["Connected:"] + ["  " + x for x in done] + ["Note: " + x for x in notes]))
         return 0
     if c == "uninstall":
-        done = uninstall(board.root, installed(board.root) if args.all else args.tools)
-        if args.all and drop_block(os.path.join(board.root, "AGENTS.md")):
-            done.append("AGENTS.md: rules removed")
+        done, left = uninstall(board.root, installed(board.root) if args.all else args.tools)
+        if args.all:
+            take_block(board.root, "AGENTS.md", done, left)
         print("\n".join(done) or "Nothing was connected.")
+        for x in left:
+            print("Left: " + x)
         if args.all:
             print("The board itself stays in %s; delete that folder when you no longer need it." % board.home)
-        return 0
+        return 1 if left else 0
     if c == "status":
         if args.json:
             row = lambda sql, *a: [dict(r) for r in board.q(sql, *a)]
@@ -2450,9 +2568,9 @@ def doctor(board):
     have = installed(board.root)
     for tool in have:
         at = "/".join(OPENCODE) if tool == "opencode" else hook_layout(tool)[1]
-        same = pin in (read_file(os.path.join(board.root, at)) or "")
+        same = pin in glance(os.path.join(board.root, at))
         if tool == "opencode":
-            same = same and read_file(os.path.join(board.root, ".opencode", "plugins", "swarm-board.js")) == PLUGIN_JS
+            same = same and glance(os.path.join(board.root, ".opencode", "plugins", "swarm-board.js")) == PLUGIN_JS
         say(same, "%s: hook matches board.py" % tool if same else
             "%s: board.py is not the version the hook was installed with, run install %s" % (tool, tool))
         seen = board.meta("hook:" + tool)
@@ -2460,7 +2578,7 @@ def doctor(board):
               "none yet" + (". In Codex a person has to approve them once: /hooks" if tool == "codex" else "")))
     if not have:
         print("      no tool is connected; agents rely on AGENTS.md and must run `check` themselves")
-    block = "<!-- swarm-board:start -->" in (read_file(os.path.join(board.root, "AGENTS.md")) or "")
+    block = "<!-- swarm-board:start -->" in glance(os.path.join(board.root, "AGENTS.md"))
     say(block, "AGENTS.md %s the rules" % ("has" if block else "does not have"))
     return 1 if bad else 0
 
