@@ -36,7 +36,7 @@ Needs Python 3.8 or newer. Hooks work on macOS and Linux (Windows through WSL).
 |---|---|---|
 | Ask your agent | any tool | the text below |
 | `skills` | Claude Code, Codex, OpenCode, Grok Build and 70+ others | `npx skills add kpshinnik/swarm-board` |
-| GitHub CLI | the same tools | `gh skill install kpshinnik/swarm-board swarm-board` |
+| GitHub CLI | one tool, named in `--agent` | `gh skill install kpshinnik/swarm-board swarm-board --agent claude-code` |
 | Claude Code plugin | Claude Code | `claude plugin marketplace add kpshinnik/swarm-board`, then `claude plugin install swarm-board@swarm-board` |
 | Gemini CLI | Gemini CLI | `gemini skills install https://github.com/kpshinnik/swarm-board.git` |
 | By hand | everything else | copy the folder `skills/swarm-board` into `.agents/skills/` or `.claude/skills/` |

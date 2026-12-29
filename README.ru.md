@@ -35,7 +35,7 @@ so there is no need to wait or retry.
 |---|---|---|
 | Попросить своего агента | любая программа | текст ниже |
 | `skills` | Claude Code, Codex, OpenCode, Grok Build и еще 70+ | `npx skills add kpshinnik/swarm-board` |
-| GitHub CLI | те же программы | `gh skill install kpshinnik/swarm-board swarm-board` |
+| GitHub CLI | одна программа, ее имя в `--agent` | `gh skill install kpshinnik/swarm-board swarm-board --agent claude-code` |
 | Плагин Claude Code | Claude Code | `claude plugin marketplace add kpshinnik/swarm-board`, затем `claude plugin install swarm-board@swarm-board` |
 | Gemini CLI | Gemini CLI | `gemini skills install https://github.com/kpshinnik/swarm-board.git` |
 | Вручную | все остальные | скопировать папку `skills/swarm-board` в `.agents/skills/` или `.claude/skills/` |

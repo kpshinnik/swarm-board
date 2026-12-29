@@ -7,7 +7,8 @@ You are reading this either because someone asked you to install the skill, or b
 1. Check that `python3 --version` is 3.8 or newer.
 2. Install the skill. Pick the first line that works for the tool you run in:
    - `npx skills add kpshinnik/swarm-board --yes` (project) or with `--global` (all projects)
-   - `gh skill install kpshinnik/swarm-board swarm-board`
+   - `gh skill install kpshinnik/swarm-board swarm-board --agent claude-code`: put the name of your own tool there (`codex`, `opencode`,
+     `gemini-cli`, `goose`). Without it the skill lands in `.agents/skills/`, where Claude Code does not look
    - copy `skills/swarm-board/` from a clone into `.claude/skills/` (Claude Code, Grok Build) or `.agents/skills/` (Codex,
      OpenCode, goose, Gemini CLI)
    - no skills in your tool: use the clone as it is, step 4 needs only the script
