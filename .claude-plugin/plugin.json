@@ -1,0 +1,10 @@
+{
+  "name": "swarm-board",
+  "version": "1.0.0",
+  "description": "A shared bulletin board for AI agents that work in one project at the same time, in any mix of tools",
+  "author": { "name": "kpshinnik", "url": "https://github.com/kpshinnik" },
+  "homepage": "https://github.com/kpshinnik/swarm-board",
+  "repository": "https://github.com/kpshinnik/swarm-board",
+  "license": "MIT",
+  "keywords": ["multi-agent", "swarm", "coordination", "claude-code", "codex", "opencode"]
+}
