@@ -59,13 +59,14 @@ question, a decision or a blocker is waiting. The same call goes through when it
 
 | Moment | What happens |
 |---|---|
-| Session or subagent starts, is resumed or compacted | The agent gets a name and a short briefing: goal, who is here, decisions, the main rules, messages it has not read |
+| Session or subagent starts, is resumed or compacted | The agent gets a name and a short briefing: goal, who is here, the last six decisions and how to see earlier ones, the main rules, messages it has not read |
 | Before an edit | The file is reserved for this agent until it stops, at most until 10 minutes after its last edit; if someone else holds it, the edit is refused with the name of the holder and what to do instead |
 | Before an edit, a commit or a push | If an unread question, decision or blocker is waiting, the call pauses once and shows it |
-| Before a shell command | Refused if it plainly writes to a reserved file, or if it is a git command that reaches everyone's uncommitted work (`git add -A`, `git stash`, `git reset --hard`, switching branches) while such work exists |
-| After any tool call | New messages and changes are added to the result, about 1,500 characters at most |
-| Before the agent stops | One reminder if it still owns a task, holds files or owes an answer |
-| Session ends, or 45 minutes of silence | Files are released, unfinished tasks go back to the queue |
+| Before a shell command | Refused if it plainly writes to a reserved file. `cd`, `git -C`, redirections, `bash -c` and the exact targets of `cp` and `mv` are followed, whatever is computed at run time is not |
+| Before a git command that reaches everyone's files (`add -A`, `commit -a`, `stash`, `reset --hard`, `checkout .`, `clean`, switching branches) | Refused if it would hit uncommitted work of another agent, or the files of the board. A file belongs to whoever has claimed it, otherwise to whoever wrote it last and has not committed it since |
+| After any tool call | New messages and changes are added to the result, about 1,500 characters at most. What is shortened names the command for the rest |
+| Before the agent stops | One reminder if it still owns a task, holds files or owes an answer (not in OpenCode: its plugins cannot keep a session going) |
+| Session ends, or 45 minutes of silence | Files are released, unfinished tasks go back to the queue. While the whole computer sleeps the clock stands still (macOS, Linux) |
 
 One hook call takes about 50 ms with a recent Python and about 110 ms with the system Python 3.9 of macOS. If
 anything goes wrong inside a hook, it stays silent and the tool goes on.
@@ -83,6 +84,8 @@ anything goes wrong inside a hook, it stays silent and the tool goes on.
 | `git_guard` | `true` | the check of shell commands and tree-wide git commands |
 | `lang` | `en` | `ru` for the page for people in Russian |
 
+A value that makes no sense is replaced by the default, and `doctor` says which one.
+
 Environment: `SWARM_BOARD_ROOT` points to the board from anywhere, `SWARM_AGENT` names the caller,
 `SWARM_BOARD_GUARD=off` switches the shell check off for one session, `SWARM_BOARD_DEBUG=1` shows errors of a hook.
 
@@ -98,7 +101,11 @@ when hooks last fired in each tool.
 | "The board is read-only from here" | A sandbox. Codex: `--add-dir PATH/.swarm`. A read-only session can still use `status`, `log`, `task` |
 | "The board does not know who is calling" | `join` once, then `--as NAME` |
 | A file is held by an agent that has crashed | Nothing to do: the claim expires. In a hurry, the person can run `leave --as NAME` for it |
-| Refused, though the agent must edit this very file | `ask` the holder to release it. If the holder agrees it is finished: they run `release PATH` |
+| Refused, though the agent must edit this very file | `ask` the holder to release it. The holder runs `release PATH` with the path as it was reserved: whoever holds `src` lets go of all of `src` and then claims the part that is still needed |
+| "would take away the board itself" | `.swarm/` or the hooks are not in git yet. Commit them, or leave them out of the command as the message says |
+| "there is no board on `BRANCH`" | Switching would remove the board from under everyone. Use a worktree, or bring the board to that branch first |
+| "The board database is damaged" | `init --fresh` puts the file aside in `.swarm/archive/` and starts an empty board |
+| "has N characters, the board takes M here" | Nothing is cut silently. Put the text into a file and name the file |
 | "not plain JSON" on install | The settings file has comments. Add the hook by hand from a fresh folder (`init` there shows it), or remove the comments |
 | Two agents do the same thing | One of them works around the board. Check that its instructions contain the block from `AGENTS.md` |
 
@@ -108,5 +115,5 @@ Every agent with a shell can use the board: give it the text from `python3 .swar
 
 If the tool has hooks, connect them to `python3 .swarm/board.py hook claude`. The hook reads one JSON object from
 stdin and understands both `snake_case` and `camelCase` names: `hook_event_name`, `session_id`, `cwd`, `tool_name`,
-`tool_input` with `file_path` or `command`. It answers in the format of Claude Code hooks and stays silent when
-everything is fine.
+`tool_input` with `file_path` or `command`. It answers `snake_case` in the format of Claude Code hooks and `camelCase` in
+that of the Grok terminal (`{"decision": "deny", "reason": "..."}`), and stays silent when everything is fine.

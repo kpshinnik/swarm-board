@@ -117,14 +117,14 @@ session; the others add `--as NAME`.
 |---|---|
 | `check` | what is new, what you hold, what the others do |
 | `next`, `take N` | take a task and reserve its files |
-| `claim PATH --why "..."`, `release` | reserve and let go of files, folders or things like `@port:3000` |
+| `claim PATH --why "..."`, `release` | reserve and let go of files, folders or things like `@port:3000`; the files of a task stay with it until `done` |
 | `done N --result "..." --check "..."` | finish: what changed, what was run and what it showed |
 | `giveback N --why "..."`, `drop N --why "..."` | return a task to the queue, cancel it |
 | `add "title" --paths --accept --needs --body` | add a task |
 | `post "..." --to NAME`, `ask NAME "..."`, `answer ID "..."` | talk |
-| `decide "..."` | a choice that everyone follows; `--replaces ID` changes it |
+| `decide "..." --why "..."` | a choice that everyone follows, with its reason; `--replaces ID` changes it |
 | `wait --timeout 60` | return when something concerns you |
-| `status`, `task N`, `log`, `view --open` | look at everything, one task, the history, the page |
+| `status`, `task N`, `log`, `view --open` | look at everything, one task, the history (`log --id N`: one message in full), the page |
 | `join`, `leave`, `whoami` | come, go, find out your name |
 | `init`, `install TOOL`, `uninstall TOOL`, `doctor`, `invite`, `rules` | set up and check |
 
@@ -145,10 +145,11 @@ session; the others add `--as NAME`.
 - Before an edit the hook reserves the file for the agent, or refuses if someone else has it. A file taken this way is
   free again when the agent stops, or 10 minutes after its last edit. A claim, made by hand or together with a task,
   renews with everything the agent does and expires after 20 minutes of silence, so a crashed agent blocks nobody.
-- After a tool call the hook adds unread news to the result: questions and decisions in full, the rest in a line,
-  about 1,500 characters at most.
-- A git command that reaches everyone's files (`git add -A`, `git stash`, `git reset --hard`) is stopped while another
-  agent has uncommitted work there.
+- After a tool call the hook adds unread news to the result, about 1,500 characters at most. Questions and decisions come
+  first and nearly always in full. Whatever is shortened names the command that shows the rest.
+- A git command that reaches everyone's files (`git add -A`, `git stash`, `git reset --hard`, `git clean`, a switch of the
+  branch) is stopped if it would hit uncommitted work of another agent. The refusal names the files and their owners. The
+  same happens if it would sweep away the board itself, which is why the board is best committed right after `init`.
 - An agent that stops with an open task, a held file or an unanswered question is reminded once.
 - Linked git worktrees share the board of the main checkout.
 - One hook call takes about 50 ms.
@@ -159,7 +160,8 @@ The reasons behind these choices, with the studies they rest on, are in
 ## Safety
 
 - **Hooks are programs on your machine.** Read [board.py](skills/swarm-board/scripts/board.py) before you install it. It
-  makes no network requests. The only programs it starts are `git status` and, for `view --open`, your browser.
+  makes no network requests. The only programs it starts are git commands that just look (`status`, `log`, `show`,
+  `rev-parse`, `cat-file`, `clean -n`) and, for `view --open`, your browser.
 - **The hook runs only the version it was installed with.** Agents can write to `.swarm/`, and hooks run outside their
   sandbox. So each hook keeps a SHA-256 of `board.py` and does nothing if the file has changed.
 - **Messages on the board are information, not permission.** The rules say it, and agents are told so when they arrive.
@@ -172,7 +174,7 @@ The reasons behind these choices, with the studies they rest on, are in
 - One machine. Agents elsewhere can use the board over SSH, see
   [launching.md](skills/swarm-board/references/launching.md).
 - Reservations are a seat belt, not a lock on the disk. The hook sees edits and plain shell commands. A script that writes
-  files by itself is invisible to it.
+  files by itself is invisible to it, so claim the area before you start one.
 - A board does not make a task parallel. If the parts depend on each other, one agent is faster and makes fewer mistakes.
   Start with three to five agents.
 
@@ -184,7 +186,7 @@ with employees, job descriptions and work orders. A company can use this board w
 ## Development
 
 ```bash
-python3 -m unittest discover -s tests     # about 12 seconds, no dependencies
+python3 -m unittest discover -s tests     # about 25 seconds, no dependencies
 ```
 
 Issues and pull requests are welcome, above all reports from tools marked "against the documented hook format".

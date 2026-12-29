@@ -4,7 +4,7 @@ description: Deploy a shared bulletin board so several AI agents can work in one
 license: MIT
 compatibility: Python 3.8+ and a shell. Hooks run on macOS and Linux (Windows through WSL). No packages, no server, no network.
 metadata:
-  version: "1.0.1"
+  version: "1.1.0"
   author: kpshinnik
 ---
 
@@ -58,6 +58,9 @@ of each named tool. It merges into existing settings, prints every file it touch
 (`uninstall --all`). No network, no packages. Options: `--lang ru` (the page for people in Russian), `--enforce warn`
 (warn instead of refusing an edit), and `--allow-cli`, which adds a permission rule so that Claude Code runs board
 commands without asking. That rule is the user's decision: offer it, and use it only if they say yes.
+
+Offer to commit what was added (`git add .swarm AGENTS.md` and the settings folders). A worktree gets only what is
+committed, and until then `git stash -u` or `git clean` would sweep the board away: the hook refuses them.
 
 Tell the user what was added, and that these hooks are programs that run on their machine. Codex and the Grok
 terminal run project hooks only after a person approves them once (`/hooks`, `/hooks-trust`): until then

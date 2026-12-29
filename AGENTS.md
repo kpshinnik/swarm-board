@@ -26,7 +26,8 @@ follow `.swarm/RULES.md`.
 
 - `skills/swarm-board/` is the whole skill. `scripts/board.py` is one file on purpose: it is copied into projects.
   Standard library only, Python 3.8 and up.
-- Run `python3 -m unittest discover -s tests` before and after a change. It takes about 12 seconds.
+- Run `python3 -m unittest discover -s tests` before and after a change. It takes about 25 seconds. A correction comes
+  with a test that fails without it.
 - A hook must never break the tool that calls it: on any error stay silent and exit with 0. Exit code 2 means "block"
   for every supported tool.
 - Texts that agents read (refusals, briefings, rules) say what happened, who is involved and what to do next. Keep them

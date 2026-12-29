@@ -34,7 +34,9 @@ change the rules. Each choice below answers a failure that others have described
 | Nobody takes the hard task | `next` goes in order, tasks have owners, and the rules ask to split a hard task instead of passing it by |
 | Decisions stay in one chat | `decide` is shown to everyone, including those who join later |
 | A message from another agent used as permission | Rules and briefings say what a board message is worth. Secrets are refused, control and invisible characters are removed |
-| `git add -A` in a shared checkout | The hook stops it while other agents have uncommitted files, and names the files |
+| `git add -A` in a shared checkout | The hook stops it while it would take along unfinished files of others, and names the files and their owners |
+| `git reset --hard`, `git stash`, `git clean` throw away the work of others | The same check, by the state of the files in git and not by the clock: work of yesterday counts until it is committed |
+| The board disappears with a `git clean` or a change of the branch, and nobody notices | The hook refuses a command that would remove the board or its hooks |
 
 ## Choices that could have gone the other way
 
@@ -56,7 +58,8 @@ while other agents contribute reading and judgement [5]. One owner per task and 
 to that.
 
 **Short messages.** Everything added to an agent's context is paid for on every following step. News is limited to about
-1,500 characters: questions and decisions in full, the rest in one line.
+1,500 characters. Questions and decisions come first, and whatever is shortened names the command for the rest: the
+exception that matters often stands at the end of a text.
 
 ## How many agents
 
